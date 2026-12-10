@@ -3251,7 +3251,33 @@ function deliveryCardTitle(item) {
   return undefined;
 }
 
-function DeliveryCard({ item, canDrag, onDragStart, onDragEnd, onOpen, canReorder, onHandleDragStart, onHandleDragEnd, indicator }) {
+/** Tempo de desenvolvimento do card: semanas que a barra ocupa (− / +), com os
+    mesmos limites do Gantt (1 a 12 semanas). */
+const DEV_WEEKS_MIN = 1;
+const DEV_WEEKS_MAX = 12;
+function DevTimeControl({ item, onResize }) {
+  const { T } = useTheme();
+  const weeks = item.durationWeeks || 2;
+  const btn = (delta, disabled, label, Icon) => (
+    <button
+      type="button" disabled={disabled} aria-label={label} title={label}
+      onClick={(e) => { e.stopPropagation(); onResize(item, delta); }}
+      onMouseDown={(e) => e.stopPropagation()}
+      style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 16, height: 16, padding: 0, border: `1px solid ${T.border2}`, borderRadius: 4, background: T.bg2, color: T.ink1, cursor: disabled ? "default" : "pointer", opacity: disabled ? 0.4 : 1 }}
+    >
+      <Icon size={10} />
+    </button>
+  );
+  return (
+    <span className="flex items-center" title="Tempo de desenvolvimento: semanas que o card ocupa" style={{ gap: 3, flexShrink: 0 }}>
+      {btn(-1, weeks <= DEV_WEEKS_MIN, "Reduzir o tempo de desenvolvimento em 1 semana", Minus)}
+      <span style={{ minWidth: 34, textAlign: "center", fontSize: 10.5, fontWeight: 600, color: T.ink1 }}>{weeks} sem</span>
+      {btn(1, weeks >= DEV_WEEKS_MAX, "Aumentar o tempo de desenvolvimento em 1 semana", Plus)}
+    </span>
+  );
+}
+
+function DeliveryCard({ item, canDrag, onDragStart, onDragEnd, onOpen, canReorder, onHandleDragStart, onHandleDragEnd, indicator, onResize }) {
   const { T, PRODUCT_STYLE } = useTheme();
   const prod = PRODUCT_STYLE[item.lane || item.roadmapLane] || PRODUCT_STYLE["Backoffice"];
   const kind = isEpicItem(item) ? "Épico" : item.type || "Issue";
@@ -3295,6 +3321,7 @@ function DeliveryCard({ item, canDrag, onDragStart, onDragEnd, onOpen, canReorde
           )}
           <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{item.assignee ? shortName(item.assignee) : "Sem responsável"}</span>
         </span>
+        {onResize && <DevTimeControl item={item} onResize={onResize} />}
         {item.planned ? (
           <span className="flex items-center" style={{ gap: 3, color: T.ink2, flexShrink: 0 }}>
             <Calendar size={11} /> {item.queue || item.status || "Previsto"}
@@ -3463,6 +3490,20 @@ function DeliveriesScreen() {
     if (!item.planned) patch.doneWeek = mondayISO(addDays(new Date(startT), (duration - 1) * 7));
     updatePosition(item.key, patch);
   };
+  // Aumentar ou reduzir o tempo de desenvolvimento muda `durationWeeks`. Concluído
+  // mantém a semana da entrega e o início recua ou avança; previsto mantém o
+  // início e a entrega recua ou avança (como o +/- do Gantt).
+  const resizeDelivery = (item, delta) => {
+    const duration = Math.max(DEV_WEEKS_MIN, Math.min(DEV_WEEKS_MAX, (item.durationWeeks || 2) + delta));
+    if (duration === (item.durationWeeks || 2)) return;
+    const patch = { durationWeeks: duration };
+    if (!item.planned && item.week) {
+      const endIdx = Math.round((item.week - new Date(thisWeek)) / (7 * 86400000));
+      patch.startWeek = Math.max(-104, endIdx - duration + 1);
+      patch.doneWeek = mondayISO(item.week);
+    }
+    updatePosition(item.key, patch);
+  };
   const endDrag = () => { setDragItem(null); setDropIdx(null); };
   const endPrioDrag = () => { setPrioDrag(null); setPrioOver(null); };
   const savePriority = async (cardKeys) => {
@@ -3576,7 +3617,7 @@ function DeliveriesScreen() {
                     {row.cards.map((c) => (
                       <div key={c.item.key} {...prioDropProps(c.item, row.id)} style={{ gridRow: row.gridRow + row.rowOf[c.item.key], gridColumn: `${c.start + 2} / ${c.end + 3}`, padding: 8, minWidth: 0 }}>
                         <DeliveryCard
-                          item={c.item} canDrag={ownsCard(c.item)} onDragStart={setDragItem} onDragEnd={endDrag} onOpen={(it) => setOpenKey(it.key)}
+                          item={c.item} canDrag={ownsCard(c.item)} onResize={ownsCard(c.item) && !c.item.queue ? resizeDelivery : null} onDragStart={setDragItem} onDragEnd={endDrag} onOpen={(it) => setOpenKey(it.key)}
                           canReorder={canWriteShared} onHandleDragStart={(e, it) => onHandleDragStart(e, it, row.id)} onHandleDragEnd={endPrioDrag}
                           indicator={prioOver && prioOver.key === c.item.key ? prioOver.position : null}
                         />
@@ -3586,7 +3627,7 @@ function DeliveriesScreen() {
                     {row.upcoming.map((e, ui) => (
                       <div key={e.key} {...prioDropProps(e, row.id)} style={{ gridRow: row.gridRow + ui, gridColumn: board.weekTimes.length + 2, padding: 8, minWidth: 0 }}>
                         <DeliveryCard
-                          item={e} canDrag={ownsCard(e)} onDragStart={setDragItem} onDragEnd={endDrag} onOpen={(it) => setOpenKey(it.key)}
+                          item={e} canDrag={ownsCard(e)} onResize={ownsCard(e) && !e.queue ? resizeDelivery : null} onDragStart={setDragItem} onDragEnd={endDrag} onOpen={(it) => setOpenKey(it.key)}
                           canReorder={canWriteShared} onHandleDragStart={(ev, it) => onHandleDragStart(ev, it, row.id)} onHandleDragEnd={endPrioDrag}
                           indicator={prioOver && prioOver.key === e.key ? prioOver.position : null}
                         />
@@ -3597,7 +3638,7 @@ function DeliveriesScreen() {
               })}
             </div>
           </div>
-          <Muted style={{ marginTop: 10 }}>{deliveryCountLabel(board.items)} em {product}. Cada card ocupa as semanas do início ao fim da entrega, como a barra do Gantt. Cards tracejados são previstos: ainda não concluídos. Arraste um card para outra semana para mover a barra no Gantt, mantendo a duração (o da fila entra no Gantt); clique para ver os detalhes e registrar decisões. Arraste a alça ⋮⋮ de um card, para cima ou para baixo dentro da feature, para mudar a prioridade.</Muted>
+          <Muted style={{ marginTop: 10 }}>{deliveryCountLabel(board.items)} em {product}. Cada card ocupa as semanas do início ao fim da entrega, como a barra do Gantt. Cards tracejados são previstos: ainda não concluídos. Arraste um card para outra semana para mover a barra no Gantt, mantendo a duração (o da fila entra no Gantt); clique para ver os detalhes e registrar decisões. Arraste a alça ⋮⋮ de um card, para cima ou para baixo dentro da feature, para mudar a prioridade. Use − e + no card para reduzir ou aumentar o tempo de desenvolvimento (semanas que ele ocupa, de 1 a 12).</Muted>
           {prioError && <p role="alert" style={{ marginTop: 6, fontSize: 12, color: "#e08585" }}>{prioError}</p>}
           {canWriteShared && prioKeys.length > 0 && (
             <button onClick={() => savePriority([])} style={{ marginTop: 6, border: "none", background: "none", padding: 0, fontSize: 12, color: "#5166e6", cursor: "pointer", fontFamily: "'Inter Tight', sans-serif" }}>
