@@ -1,10 +1,11 @@
 import React, { createContext, useContext, useState, useEffect, useMemo, useCallback, useRef } from "react";
-import { ChevronUp, ChevronDown, ChevronRight, ChevronLeft, X, BarChart3, Sun, Moon, Calendar, Plus, Minus, RefreshCw, LogOut, Lock, Layers, Trash2, Users, Settings, Sparkles, Target, LayoutDashboard, Lightbulb, Package, FlaskConical, Check, ExternalLink, Puzzle, PackageCheck, GripVertical, ChartGantt } from "lucide-react";
+import { ChevronUp, ChevronDown, ChevronRight, ChevronLeft, X, BarChart3, Sun, Moon, Calendar, Plus, Minus, RefreshCw, LogOut, Lock, Layers, Trash2, Users, Settings, Sparkles, Target, LayoutDashboard, Lightbulb, Package, FlaskConical, Check, ExternalLink, Puzzle, PackageCheck, GripVertical, ChartGantt, Inbox, Undo2 } from "lucide-react";
 import { BarChart, Bar, LineChart, Line, PieChart, Pie, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, Cell, LabelList, ReferenceLine } from "recharts";
 import storage from "./lib/storage";
 import { roadmapStore, diffRoadmap, isEmptyDiff, summarizeRoadmap, emptyRoadmap, applyEpicOverrides, mergeCustomEpics } from "./lib/roadmap-store";
 import { jiraApi } from "./lib/jira-client";
 import { BOARDS, boardOf, byStatusBackToFront, statusRank } from "./lib/status-order";
+import { isBacklogItem, isSellerStoryOrSpike, isSpike, deliveryTargets, startWeekFor } from "./lib/seller-backlog";
 import { layoutFeatureRows } from "./lib/delivery-layout";
 import { comparePriority, mergePriority, reorderKeys } from "./lib/delivery-priority";
 import { QUEUE_STATUS_MAP, planQueueAutomation } from "./lib/status-queue";
@@ -3288,7 +3289,7 @@ function deliveryDateLabel(item) {
   return item.week ? `Concluído na semana de ${fmtWeek(item.week)}` : "Sem data de conclusão";
 }
 
-function DeliveryCard({ item, canDrag, onDragStart, onDragEnd, onOpen, canReorder, onHandleDragStart, onHandleDragEnd, indicator, onResize }) {
+function DeliveryCard({ item, canDrag, onDragStart, onDragEnd, onOpen, canReorder, onHandleDragStart, onHandleDragEnd, indicator, onResize, onBack }) {
   const { T, PRODUCT_STYLE } = useTheme();
   const prod = PRODUCT_STYLE[item.lane || item.roadmapLane] || PRODUCT_STYLE["Backoffice"];
   const kind = isEpicItem(item) ? "Épico" : item.type || "Issue";
@@ -3333,6 +3334,12 @@ function DeliveryCard({ item, canDrag, onDragStart, onDragEnd, onOpen, canReorde
           <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{item.assignee ? shortName(item.assignee) : "Sem responsável"}</span>
         </span>
         {onResize && <DevTimeControl item={item} onResize={onResize} />}
+        {onBack && (
+          <button type="button" title="Voltar para o Backlog (sai do Gantt e de Entregas)" aria-label="Voltar para o Backlog" onClick={(e) => { e.stopPropagation(); onBack(item); }} onMouseDown={(e) => e.stopPropagation()}
+            style={{ display: "flex", alignItems: "center", gap: 3, padding: "1px 5px", border: `1px solid ${T.border2}`, borderRadius: 4, background: T.bg2, color: T.ink1, fontSize: 10, cursor: "pointer", flexShrink: 0 }}>
+            <Undo2 size={10} /> Backlog
+          </button>
+        )}
         {item.planned ? (
           <span className="flex items-center" style={{ gap: 3, color: T.ink2, flexShrink: 0 }}>
             <Calendar size={11} /> {item.queue || item.status || "Previsto"}
@@ -3404,6 +3411,12 @@ function DeliveriesScreen() {
         }
         // Fora do Gantt, mas numa fila: ainda por vir.
         if (queueOf[e.key] && e.project && !isEpicDone(e)) return [{ ...e, lane: e.project, week: null, planned: true, upcoming: true, queue: queueOf[e.key] }];
+        // Story/spike do Seller concluída, mesmo fora do Gantt, é entrega: na semana da data de conclusão.
+        if (isSellerStoryOrSpike(e) && isEpicDone(e)) {
+          const week = doneWeekOf(e);
+          if (!week) return [];
+          return [{ ...e, lane: e.project, week, start: addDays(week, -((e.durationWeeks || 2) - 1) * 7) }];
+        }
         return [];
       });
   }, [epics, tasks, positions, customEpicsShown, filaProdutoOrder, filaUxOrder, now]);
@@ -3519,6 +3532,8 @@ function DeliveriesScreen() {
     }
     updatePosition(item.key, patch);
   };
+  const backToBacklog = (item) => updatePosition(item.key, { roadmapLane: null, startWeek: null });
+  const canBack = (e) => ownsCard(e) && !e.queue && e.planned && isSellerStoryOrSpike(e);
   const endDrag = () => { setDragItem(null); setDropIdx(null); };
   const endPrioDrag = () => { setPrioDrag(null); setPrioOver(null); };
   const savePriority = async (cardKeys) => {
@@ -3632,7 +3647,7 @@ function DeliveriesScreen() {
                     {row.cards.map((c) => (
                       <div key={c.item.key} {...prioDropProps(c.item, row.id)} style={{ gridRow: row.gridRow + row.rowOf[c.item.key], gridColumn: `${c.start + 2} / ${c.end + 3}`, padding: 8, minWidth: 0 }}>
                         <DeliveryCard
-                          item={c.item} canDrag={ownsCard(c.item)} onResize={ownsCard(c.item) && !c.item.queue ? resizeDelivery : null} onDragStart={setDragItem} onDragEnd={endDrag} onOpen={(it) => setOpenKey(it.key)}
+                          item={c.item} canDrag={ownsCard(c.item)} onResize={ownsCard(c.item) && !c.item.queue ? resizeDelivery : null} onBack={canBack(c.item) ? backToBacklog : null} onDragStart={setDragItem} onDragEnd={endDrag} onOpen={(it) => setOpenKey(it.key)}
                           canReorder={canWriteShared} onHandleDragStart={(e, it) => onHandleDragStart(e, it, row.id)} onHandleDragEnd={endPrioDrag}
                           indicator={prioOver && prioOver.key === c.item.key ? prioOver.position : null}
                         />
@@ -3642,7 +3657,7 @@ function DeliveriesScreen() {
                     {row.upcoming.map((e, ui) => (
                       <div key={e.key} {...prioDropProps(e, row.id)} style={{ gridRow: row.gridRow + ui, gridColumn: board.weekTimes.length + 2, padding: 8, minWidth: 0 }}>
                         <DeliveryCard
-                          item={e} canDrag={ownsCard(e)} onResize={ownsCard(e) && !e.queue ? resizeDelivery : null} onDragStart={setDragItem} onDragEnd={endDrag} onOpen={(it) => setOpenKey(it.key)}
+                          item={e} canDrag={ownsCard(e)} onResize={ownsCard(e) && !e.queue ? resizeDelivery : null} onBack={canBack(e) ? backToBacklog : null} onDragStart={setDragItem} onDragEnd={endDrag} onOpen={(it) => setOpenKey(it.key)}
                           canReorder={canWriteShared} onHandleDragStart={(ev, it) => onHandleDragStart(ev, it, row.id)} onHandleDragEnd={endPrioDrag}
                           indicator={prioOver && prioOver.key === e.key ? prioOver.position : null}
                         />
@@ -3665,6 +3680,126 @@ function DeliveriesScreen() {
       {openKey && delivered.find((e) => e.key === openKey) && (
         <EpicDrawer epic={delivered.find((e) => e.key === openKey)} onClose={() => setOpenKey(null)} canEdit={false} jiraConfigured={false} />
       )}
+    </ScreenShell>
+  );
+}
+
+/* =====================================================================
+   BACKLOG — stories e spikes do STL Seller que ainda não estão em Entregas.
+   Arraste um card para uma semana (ou escolha no seletor do card) e ele entra
+   no Gantt e em Entregas; em Entregas, "Backlog" devolve o card para cá.
+   ===================================================================== */
+
+function BacklogScreen() {
+  const { T, PRODUCT_STYLE } = useTheme();
+  const { tasks, positions, updatePosition, filaProdutoOrder, filaUxOrder } = useData();
+  const { ownsCard } = useAuth();
+  const [search, setSearch] = useState("");
+  const [kind, setKind] = useState("all"); // all | story | spike
+  const [status, setStatus] = useState("all");
+  const [dragKey, setDragKey] = useState(null);
+  const [overTarget, setOverTarget] = useState(null);
+  const [notice, setNotice] = useState(null);
+  const [openKey, setOpenKey] = useState(null);
+  const targets = useMemo(() => deliveryTargets(DELIVERY_AHEAD_WEEKS), []);
+  const prod = PRODUCT_STYLE["STL Seller"] || PRODUCT_STYLE["Backoffice"];
+
+  const items = useMemo(() => {
+    const queued = new Set([...filaProdutoOrder, ...filaUxOrder]);
+    const seen = new Set();
+    return (tasks || [])
+      .filter((t) => !seen.has(t.key) && seen.add(t.key))
+      .filter((t) => isBacklogItem(t, positions[t.key], queued.has(t.key)))
+      .sort(byStatusBackToFront);
+  }, [tasks, positions, filaProdutoOrder, filaUxOrder]);
+
+  const statuses = useMemo(() => [...new Set(items.map((e) => e.status).filter(Boolean))], [items]);
+  const needle = search.trim().toLowerCase();
+  const shown = items.filter((e) => (kind === "all" || (kind === "spike") === isSpike(e))
+    && (status === "all" || e.status === status)
+    && (!needle || `${e.key} ${e.summary || ""}`.toLowerCase().includes(needle)));
+  const byKey = useMemo(() => Object.fromEntries(items.map((e) => [e.key, e])), [items]);
+
+  const send = (item, target) => {
+    if (!item) return;
+    if (!ownsCard(item)) { setNotice({ error: true, text: "Sem permissão para mover este card." }); return; }
+    const duration = (positions[item.key] && positions[item.key].durationWeeks) || 2;
+    updatePosition(item.key, { roadmapLane: item.project, startWeek: startWeekFor(target.endWeek, duration), durationWeeks: duration });
+    setNotice({ text: `${item.key} foi para Entregas: ${target.label.toLowerCase()}.` });
+  };
+  const endDrag = () => { setDragKey(null); setOverTarget(null); };
+
+  const pill = { fontSize: 10.5, fontWeight: 600, borderRadius: 999, padding: "1px 8px", whiteSpace: "nowrap" };
+  const field = { fontSize: 12, color: T.ink0, background: T.bg1, border: `1px solid ${T.border2}`, borderRadius: 8, padding: "6px 9px", fontFamily: "'Inter Tight', sans-serif" };
+
+  return (
+    <ScreenShell>
+      <PageTitle title="Backlog" sub={`Stories e spikes do STL Seller em aberto que ainda não estão em Entregas. Arraste para uma semana, ou escolha no card, para jogar em Entregas. ${items.length} no backlog.`} />
+
+      <div className="flex" style={{ gap: 8, marginBottom: 14, flexWrap: "wrap" }}>
+        {targets.map((t) => {
+          const over = overTarget === t.id;
+          return (
+            <div
+              key={t.id}
+              onDragOver={(e) => { if (dragKey) { e.preventDefault(); e.dataTransfer.dropEffect = "move"; if (overTarget !== t.id) setOverTarget(t.id); } }}
+              onDragLeave={() => setOverTarget((c) => (c === t.id ? null : c))}
+              onDrop={(e) => { e.preventDefault(); send(byKey[dragKey], t); endDrag(); }}
+              style={{ flex: "1 1 120px", textAlign: "center", padding: "12px 8px", borderRadius: 10, border: `1px dashed ${prod.primary}${over ? "" : "88"}`, background: over ? `${prod.primary}22` : dragKey ? prod.subtle : "transparent", fontSize: 12, fontWeight: 600, color: T.ink0 }}
+            >
+              <PackageCheck size={13} style={{ verticalAlign: -2, marginRight: 5, color: prod.primary }} />
+              {t.label}
+              <div style={{ fontSize: 10.5, fontWeight: 400, color: T.ink2, marginTop: 2 }}>{t.id === "later" ? "Próximas entregas" : "Entregas"}</div>
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="flex items-center" style={{ gap: 8, marginBottom: 12, flexWrap: "wrap" }}>
+        <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar por chave ou título" aria-label="Buscar no backlog" style={{ ...field, minWidth: 220 }} />
+        <select value={kind} onChange={(e) => setKind(e.target.value)} aria-label="Tipo" style={field}>
+          <option value="all">Stories e spikes</option><option value="story">Só stories</option><option value="spike">Só spikes</option>
+        </select>
+        <select value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Status" style={field}>
+          <option value="all">Todos os status</option>
+          {statuses.map((s) => <option key={s} value={s}>{s}</option>)}
+        </select>
+        <span style={{ fontSize: 12, color: T.ink2 }}>{shown.length} {shown.length === 1 ? "item" : "itens"}</span>
+      </div>
+      {notice && <p role={notice.error ? "alert" : "status"} style={{ margin: "0 0 10px", fontSize: 12, color: notice.error ? "#e08585" : DONE_COLOR }}>{notice.text}</p>}
+
+      {shown.length === 0 ? (
+        <Muted>{items.length === 0 ? "Backlog vazio: toda story e spike em aberto do Seller já está em Entregas, numa fila ou concluída." : "Nada aqui com esse filtro."}</Muted>
+      ) : (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          {shown.map((e) => {
+            const can = ownsCard(e);
+            return (
+              <div
+                key={e.key} draggable={can} onClick={() => setOpenKey(e.key)}
+                onDragStart={(ev) => { ev.dataTransfer.effectAllowed = "move"; ev.dataTransfer.setData("text/plain", e.key); setDragKey(e.key); }} onDragEnd={endDrag}
+                title={can ? "Arraste para uma semana acima" : "Sem permissão para mover este card"}
+                style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 12px", borderRadius: 10, border: `1px solid ${T.border2}`, borderLeft: `3px solid ${prod.primary}`, background: T.bg1, cursor: can ? "grab" : "pointer", opacity: dragKey === e.key ? 0.5 : 1, fontFamily: "'Inter Tight', sans-serif" }}
+              >
+                <a href={jiraUrl(e.key)} target="_blank" rel="noopener noreferrer" onClick={(ev) => ev.stopPropagation()} style={{ fontSize: 11, fontWeight: 500, color: T.ink1, textDecoration: "none", whiteSpace: "nowrap" }}>{e.key}</a>
+                <span style={{ ...pill, color: prod.text, background: prod.subtle }}>{isSpike(e) ? "Spike" : "Story"}</span>
+                <span style={{ flex: 1, minWidth: 0, fontSize: 12.5, fontWeight: 500, color: T.ink0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{e.summary}</span>
+                {e.status && <span title="Status no Jira" style={{ ...pill, color: T.ink1, background: T.bg2 }}>{e.status}</span>}
+                <span style={{ fontSize: 11, color: T.ink2, minWidth: 80, textAlign: "right", whiteSpace: "nowrap" }}>{e.assignee ? shortName(e.assignee) : "Sem responsável"}</span>
+                <select
+                  value="" disabled={!can} aria-label={`Enviar ${e.key} para Entregas`} onClick={(ev) => ev.stopPropagation()}
+                  onChange={(ev) => { const t = targets.find((x) => x.id === ev.target.value); if (t) send(e, t); }}
+                  style={{ ...field, padding: "3px 6px", fontSize: 11.5, opacity: can ? 1 : 0.5 }}
+                >
+                  <option value="">Enviar para…</option>
+                  {targets.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+                </select>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {openKey && byKey[openKey] && <EpicDrawer epic={byKey[openKey]} onClose={() => setOpenKey(null)} canEdit={false} jiraConfigured={false} />}
     </ScreenShell>
   );
 }
@@ -6337,7 +6472,7 @@ const SIDEBAR_KEY = "pp-sidebar-collapsed";
 const SIDEBAR_GROUPS = [
   { id: "visao", title: null, label: "Visão geral", items: [["visao", "Visão geral", LayoutDashboard]] },
   { id: "estrategia", title: "Estratégia", items: [["okrs", "Objetivos e KRs", Target], ["okrgantt", "Gantt de OKRs", ChartGantt], ["oportunidades", "Oportunidades", Lightbulb]] },
-  { id: "execucao", title: "Execução", items: [["epicos", "Épicos", Layers], ["roadmap", "Roadmap", Calendar], ["entregas", "Entregas", PackageCheck]] },
+  { id: "execucao", title: "Execução", items: [["epicos", "Épicos", Layers], ["roadmap", "Roadmap", Calendar], ["entregas", "Entregas", PackageCheck], ["backlog", "Backlog", Inbox]] },
   { id: "produto", title: "Produto", items: [["produtos", "Produtos e features", Package]] },
 ];
 
@@ -6467,6 +6602,7 @@ function AppShell() {
         : menu === "analises" ? <AnaliseScreen />
         : menu === "desenvolvedores" ? <DevelopersScreen />
         : menu === "entregas" ? <DeliveriesScreen />
+        : menu === "backlog" ? <BacklogScreen />
         : <RoadmapScreen />}
 
       </div>
