@@ -3277,6 +3277,17 @@ function DevTimeControl({ item, onResize }) {
   );
 }
 
+/** Data de conclusão para o card: a do Jira (dd/mm/aaaa) quando existe; senão a
+    semana da entrega (escolhida à mão ou pela barra do Gantt); previsto mostra a
+    semana prevista. */
+function deliveryDateLabel(item) {
+  const full = (d) => d.toLocaleDateString("pt-BR");
+  if (item.planned) return item.week ? `Previsto: semana de ${fmtWeek(item.week)}` : "Previsto: depois das próximas semanas";
+  const d = !item.doneWeek && parseBRDate(item.dataConcl);
+  if (d) return `Concluído em ${full(d)}`;
+  return item.week ? `Concluído na semana de ${fmtWeek(item.week)}` : "Sem data de conclusão";
+}
+
 function DeliveryCard({ item, canDrag, onDragStart, onDragEnd, onOpen, canReorder, onHandleDragStart, onHandleDragEnd, indicator, onResize }) {
   const { T, PRODUCT_STYLE } = useTheme();
   const prod = PRODUCT_STYLE[item.lane || item.roadmapLane] || PRODUCT_STYLE["Backoffice"];
@@ -3331,6 +3342,10 @@ function DeliveryCard({ item, canDrag, onDragStart, onDragEnd, onOpen, canReorde
             <Check size={11} /> {item.doneWeek ? "movido" : item.dataConcl ? item.dataConcl.split(" ")[0].slice(0, 5) : "Gantt"}
           </span>
         )}
+      </div>
+      <div className="flex items-center" style={{ gap: 6, marginTop: 6, fontSize: 10.5, color: T.ink2, flexWrap: "wrap" }}>
+        {item.status && <span title="Status no Jira" style={{ fontWeight: 600, color: prod.text, background: prod.subtle, borderRadius: 999, padding: "1px 7px", whiteSpace: "nowrap" }}>{item.status}</span>}
+        <span>{deliveryDateLabel(item)}</span>
       </div>
     </div>
   );
